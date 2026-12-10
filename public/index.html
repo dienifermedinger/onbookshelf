@@ -18,10 +18,10 @@ button{border-radius:12px;background:var(--paper);border-color:var(--line);trans
 .shelf:nth-child(3) .plank{background:linear-gradient(#babeb0 25%,#92998b 27%)}
 dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 #stories{width:min(560px,calc(100% - 24px))}
-.story-stage{position:relative;width:fit-content;margin:12px auto;max-width:100%;touch-action:pan-y;user-select:none}
+.story-stage{position:relative;width:fit-content;margin:12px auto;max-width:100%;padding-inline:40px;touch-action:pan-y;user-select:none}
 .story-stage canvas{margin:0;height:auto;width:auto;max-height:56dvh;border-radius:14px;box-shadow:0 8px 20px #43263529;display:block}
-.story-arrow{position:absolute;top:50%;transform:translateY(-50%);border:0;border-radius:50%;width:43px;height:43px;padding:0;font:32px/1 Georgia;background:#fffdf8eb;box-shadow:0 2px 10px #311e3644}
-.story-arrow.left{left:8px}.story-arrow.right{right:8px}
+.story-arrow{position:absolute;top:50%;transform:translateY(-50%);border:0;border-radius:50%;width:34px;height:38px;padding:0;font:29px/1 Georgia;background:#fffdf8eb;box-shadow:0 2px 10px #311e3644}
+.story-arrow.left{left:0}.story-arrow.right{right:0}
 .story-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.story-footer p{margin:6px 0}
 @media(max-width:620px){.shelf{padding-inline:12px}.intro{margin-bottom:24px}.shelf-head button{font-size:14px}}
 </style>
@@ -314,12 +314,14 @@ async function drawStory(){
     ctx.fillStyle=palette[2];ctx.font='bold 29px sans-serif';ctx.fillText('ONBOOKSHELF  /  '+year,122,224);
     ctx.fillRect(122,267,836,2);ctx.fillRect(122,1630,836,2);
     ctx.fillStyle='#392532';ctx.font='bold italic 99px Georgia';
-    wrap(ctx,card.title,820).forEach((line,i)=>ctx.fillText(line,117,398+i*105,820));
+    const titleLines=wrap(ctx,card.title,820);
+    const titleBaseline=398+(titleLines.length-1)*105;
+    titleLines.forEach((line,i)=>ctx.fillText(line,117,398+i*105,820));
     if(card.kind==='total'){
       ctx.fillStyle=palette[2];ctx.font='bold 310px Georgia';ctx.fillText(String(card.total),109,846,830);
-      ctx.font='bold 48px sans-serif';ctx.fillText(card.total===1?'leitura concluída':'leituras concluídas',122,915);
+      ctx.font='bold 48px sans-serif';ctx.fillText(card.total===1?'leitura concluída':'leituras concluídas',122,987);
       const widths=[212,212,212], offset=(1080-(books.length*212+Math.max(0,books.length-1)*28))/2;
-      books.forEach((book,i)=>paintCover(ctx,images[i],book,offset+i*240,1045+(i%2)*38,widths[i],330));
+      books.forEach((book,i)=>paintCover(ctx,images[i],book,offset+i*240,1110+(i%2)*38,widths[i],330));
     }
     if(card.kind==='countries'){
       card.rows.forEach((row,i)=>{
@@ -329,9 +331,10 @@ async function drawStory(){
       });
     }
     if(card.kind==='favorites'){
-      ctx.fillStyle=palette[2];ctx.font='54px sans-serif';ctx.fillText('★ ★ ★ ★ ★',123,599);
+      ctx.fillStyle=palette[2];ctx.font='54px sans-serif';const starBaseline=titleBaseline+94;
+      ctx.fillText('★ ★ ★ ★ ★',123,starBaseline);
       books.forEach((book,i)=>{
-        const y=667+i*230;
+        const y=starBaseline+56+i*205;
         paintCover(ctx,images[i],book,132,y,123,180);
         ctx.fillStyle='#392532';ctx.font='bold 48px Georgia';
         const lines=wrap(ctx,book.title,650).slice(0,2);
@@ -370,7 +373,7 @@ stage.addEventListener('pointerup',event=>{
   gesture=null;
   if(Math.abs(dx)>36&&Math.abs(dx)>Math.abs(dy)){navigateStory(dx<0?1:-1);return}
   if(Math.abs(dx)>12||Math.abs(dy)>12)return;
-  const bounds=stage.getBoundingClientRect();
+  const bounds=byId('story').getBoundingClientRect();
   navigateStory(event.clientX<bounds.left+bounds.width/2?-1:1);
 });
 stories.addEventListener('keydown',event=>{
