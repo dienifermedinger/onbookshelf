@@ -24,10 +24,10 @@ dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 .story-arrow.left{left:0}.story-arrow.right{right:0}
 .story-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.story-footer p{margin:6px 0}
 @media(max-width:620px){.shelf{padding-inline:12px}.intro{margin-bottom:24px}.shelf-head button{font-size:14px}}
-</style>
-<header><strong>OnBookshelf</strong><button id="home">Minha estante</button></header>
-<main><div class="intro"><div><h1 id="heading">Minha estante</h1><p id="count"></p></div><div class="actions"><button id="list">Ver em lista</button><button id="retro">Retrospectiva</button><button id="add" class="primary">+ Adicionar livro</button></div></div><section id="content"></section></main>
-<footer>Protótipo com livros de exemplo. Alterações são salvas neste navegador.</footer>
+#accountPanel{max-width:1160px;margin:18px auto 0;padding:0 30px} #accountPanel p{margin:8px 0}</style>
+<header><strong>OnBookshelf</strong><div class="actions"><button id="home">Minha estante</button><button id="account" hidden>Entrar</button></div></header>
+<section id="accountPanel" hidden><div class="actions"><button id="importLocal" hidden>Importar livros deste navegador</button><button id="retryCloud" hidden>Tentar carregar novamente</button></div><p id="accountStatus" role="status"></p></section><main><div class="intro"><div><h1 id="heading">Minha estante</h1><p id="count"></p></div><div class="actions"><button id="list">Ver em lista</button><button id="retro">Retrospectiva</button><button id="add" class="primary">+ Adicionar livro</button></div></div><section id="content"></section></main>
+<footer id="libraryFooter">Protótipo com livros de exemplo. Alterações são salvas neste navegador.</footer>
 <dialog id="editor"><form id="form"><h2 id="formTitle"></h2><div class="actions" id="modes"><button type="button" id="manual">Preencher manualmente</button><button type="button" id="usePhoto">Usar foto da capa</button></div><div id="photoBox" hidden><label>Selecionar foto<input id="photo" type="file" accept="image/*"></label><p class="muted">A identificação envia a foto ao serviço de IA. Tu também pode preencher os campos manualmente.</p><label>Código de acesso à identificação<input id="photoCode" type="password" autocomplete="off"></label><button type="button" id="identify" disabled>Identificar pela foto</button></div><img class="preview" id="coverPreview" alt="Prévia da capa" hidden>
 <label>Título<input name="title" required></label><label>Autor<input name="author" required></label>
 <div class="pair"><label>País de origem do autor<input name="country"></label><label>Idioma da edição<input name="language"></label></div>
@@ -35,6 +35,12 @@ dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 <label>Status<select name="status"><option>Quero ler</option><option>Lendo</option><option>Lido</option></select></label>
 <div id="reading" class="pair" hidden><label>Data de conclusão<input name="date" type="date"></label><label>Avaliação<select name="rating"><option value="">Sem nota</option><option value="1">★</option><option value="2">★★</option><option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option></select></label></div>
 <div class="actions"><button class="primary">Salvar edição</button><button type="button" id="another">Adicionar outra edição</button><button type="button" id="cancel">Fechar</button></div><p id="notice" class="muted" role="status"></p></form></dialog>
+<dialog id="loginDialog" aria-labelledby="loginTitle">
+<form id="loginForm"><h2 id="loginTitle">Entrar no OnBookshelf</h2>
+<label>E-mail<input type="email" name="email" required autocomplete="username"></label>
+<label>Senha<input type="password" name="password" required autocomplete="current-password"></label>
+<div class="actions"><button class="primary" id="loginSubmit">Entrar</button><button type="button" id="loginClose">Fechar</button></div>
+<p id="loginStatus" role="status"></p></form></dialog>
 <dialog id="stories" aria-labelledby="storyHeading">
 <h2 id="storyHeading">Retrospectiva</h2>
 <label>Ano<select id="year"></select></label>
@@ -195,7 +201,7 @@ byId('identify').onclick=async()=>{
     if(record===draft)button.disabled=!photoData;
   }
 };
-form.onsubmit=event=>{
+form.onsubmit=async event=>{
   event.preventDefault();
   const values=Object.fromEntries(new FormData(form));
   for(const name of Object.keys(values))values[name]=values[name].trim();
@@ -206,9 +212,26 @@ form.onsubmit=event=>{
   const saved={...draft,...values,work:draft.work||crypto.randomUUID()};
   const updated=books.some(b=>b.id===saved.id)?books.map(b=>b.id===saved.id?saved:b):[...books,saved];
   const next=updated.map(b=>b.work===saved.work?{...b,author:saved.author,country:saved.country}:b);
-  try{localStorage.setItem(key,JSON.stringify(next))}
-  catch{byId('notice').textContent='O navegador não conseguiu salvar a edição. Tenta usar uma imagem menor.';return}
-  books=next;editor.close();render();
+  const submit=form.querySelector('button.primary');
+  if(submit.disabled)return;
+  submit.disabled=true;
+  byId('notice').textContent='Salvando…';
+  const activeUser=cloudUser;
+  try{
+    if(activeUser){
+      const changed=next.filter(b=>b.id===saved.id||(b.work===saved.work&&books.some(old=>old.id===b.id&&(old.author!==b.author||old.country!==b.country))));
+      const {error}=await cloud.from('books').upsert(changed.map(book=>toRow(book,activeUser.id)),{onConflict:'user_id,id'});
+      if(error)throw error;
+      if(cloudUser?.id!==activeUser.id)return;
+    }else{
+      localStorage.setItem(key,JSON.stringify(next));
+    }
+    books=next;editor.close();render();
+  }catch{
+    byId('notice').textContent='Não consegui salvar. Os dados preenchidos continuam aqui para tu tentar novamente.';
+  }finally{
+    submit.disabled=false;
+  }
 };
 byId('cancel').onclick=()=>editor.close();
 byId('another').onclick=()=>openEditor(null,books.find(b=>b.id===draft.id));
@@ -395,5 +418,145 @@ byId('closeStories').onclick=()=>stories.close();
 byId('home').onclick=()=>show('shelf');
 byId('list').onclick=()=>show('list');
 byId('add').onclick=()=>openEditor();
+let cloud,cloudUser,cloudReady=false,accountVersion=0;
+const accountStatus=byId('accountStatus');
+const bookColumns='id,title,author,country,language,cover,catalog_id,work_id,status,finished_on,rating';
+function toRow(book,userId){
+  return {user_id:userId,id:book.id,title:book.title,author:book.author,country:book.country||null,
+    language:book.language||null,cover:book.cover||null,catalog_id:book.catalogId||null,
+    work_id:book.work||null,status:book.status,finished_on:book.date||null,rating:book.rating?Number(book.rating):null};
+}
+function fromRow(row){
+  return {id:row.id,title:row.title,author:row.author,country:row.country||'',language:row.language||'',
+    cover:row.cover||'',catalogId:row.catalog_id||'',work:row.work_id||'',status:row.status,
+    date:row.finished_on||'',rating:row.rating??''};
+}
+function localImportCandidates(){
+  try {
+    const saved=JSON.parse(localStorage.getItem(key));
+    if(!Array.isArray(saved))return [];
+    return saved.filter(book=>book?.id&&book.title&&book.author&&!samples.some(sample=>
+      sample.id===book.id&&Object.keys(sample).every(field=>sample[field]===book[field])));
+  }catch{return []}
+}
+async function loadCloud(){
+  const version=++accountVersion;
+  const user=cloudUser;
+  if(!user)return;
+  cloudReady=false;
+  document.querySelector('main').hidden=true;
+  byId('importLocal').hidden=true;
+  byId('retryCloud').hidden=true;
+  accountStatus.textContent='Carregando tua biblioteca…';
+  try{
+    const records=[];
+    for(let offset=0;;){
+      const {data,error}=await cloud.from('books').select(bookColumns).eq('user_id',user.id)
+        .order('created_at').order('id').range(offset,offset+99);
+      if(version!==accountVersion)return;
+      if(error)throw error;
+      records.push(...data);
+      if(data.length<100)break;
+      offset+=data.length;
+    }
+    books=records.map(fromRow);
+    cloudReady=true;
+    document.querySelector('main').hidden=false;
+    byId('libraryFooter').textContent='Biblioteca guardada na tua conta.';
+    const stored=new Set(books.map(book=>book.id));
+    byId('importLocal').hidden=!localImportCandidates().some(book=>!stored.has(book.id));
+    accountStatus.textContent='';
+    show('shelf');
+  }catch{
+    if(version!==accountVersion)return;
+    accountStatus.textContent='Não consegui carregar tua biblioteca online.';
+    byId('retryCloud').hidden=false;
+  }
+}
+function setAccount(user){
+  if(cloudUser?.id===user?.id)return;
+  cloudUser=user;
+  ++accountVersion;
+  cloudReady=false;
+  if(editor.open)editor.close();
+  if(stories.open)stories.close();
+  byId('account').textContent=user?'Sair':'Entrar';
+  byId('accountPanel').hidden=!user;
+  if(user){books=[];void loadCloud();return}
+  try{books=JSON.parse(localStorage.getItem(key))||structuredClone(samples)}
+  catch{books=structuredClone(samples)}
+  document.querySelector('main').hidden=false;
+  byId('libraryFooter').textContent='Modo local. Entra para acessar tua biblioteca online.';
+  show('shelf');
+}
+byId('retryCloud').onclick=loadCloud;
+byId('importLocal').onclick=async()=>{
+  if(!cloudUser||!cloudReady)return;
+  const known=new Set(books.map(book=>book.id));
+  const records=localImportCandidates().filter(book=>!known.has(book.id));
+  if(!records.length)return;
+  const user=cloudUser,version=accountVersion;
+  const button=byId('importLocal');
+  button.disabled=true;
+  accountStatus.textContent='Importando livros…';
+  try{
+    for(let i=0;i<records.length;i+=20){
+      if(version!==accountVersion)return;
+      const {error}=await cloud.from('books').upsert(records.slice(i,i+20).map(book=>toRow(book,user.id)),
+        {onConflict:'user_id,id',ignoreDuplicates:true});
+      if(error)throw error;
+    }
+    if(version!==accountVersion)return;
+    await loadCloud();
+    if(cloudUser?.id===user.id&&cloudReady)accountStatus.textContent='Importação concluída.';
+  }catch{
+    if(version===accountVersion)accountStatus.textContent='A importação não terminou. Tu pode tentar novamente.';
+  }finally{button.disabled=false}
+};
+const loginDialog=byId('loginDialog');
+const loginForm=byId('loginForm');
+byId('loginClose').onclick=()=>loginDialog.close();
+byId('account').onclick=async()=>{
+  if(!cloudUser){byId('loginStatus').textContent='';loginDialog.showModal();return}
+  const {error}=await cloud.auth.signOut({scope:'local'});
+  if(error){accountStatus.textContent='Não consegui sair. Tenta de novo.';return}
+  setAccount(null);
+};
+loginForm.onsubmit=async event=>{
+  event.preventDefault();
+  byId('loginSubmit').disabled=true;
+  byId('loginStatus').textContent='Entrando…';
+  try{
+    const {data,error}=await cloud.auth.signInWithPassword({
+      email:loginForm.elements.email.value.trim(),
+      password:loginForm.elements.password.value
+    });
+    if(error)throw error;
+    loginForm.reset();
+    loginDialog.close();
+    setAccount(data.user);
+  }catch{byId('loginStatus').textContent='Não consegui entrar. Confere teu e-mail e tua senha.'}
+  finally{byId('loginSubmit').disabled=false}
+};
+async function setupCloud(){
+  if(location.protocol==='file:')return;
+  try{
+    const response=await fetch('/.netlify/functions/library-config',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+    if(!response.ok)throw new Error();
+    const config=await response.json();
+    const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+    cloud=createClient(config.url,config.key);
+    cloud.auth.onAuthStateChange((event,session)=>{
+      setTimeout(()=>setAccount(session?.user||null),0);
+    });
+    const {data}=await cloud.auth.getSession();
+    setAccount(data.session?.user||null);
+    byId('account').hidden=false;
+    if(!cloudUser)byId('libraryFooter').textContent='Modo local. Entra para acessar tua biblioteca online.';
+  }catch{
+    byId('libraryFooter').textContent='Modo local. A conexão com a biblioteca online está indisponível.';
+  }
+}
 render();
+void setupCloud();
 </script></html>
