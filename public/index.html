@@ -29,6 +29,13 @@ dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 .cover-option{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;padding:8px;font-size:.85rem;overflow-wrap:anywhere}
 .cover-option img{width:100%;height:125px;object-fit:contain}
 .cover-option[aria-pressed="true"]{outline:2px solid #772e46;outline-offset:1px}
+.collection{margin:32px 0 16px;padding-top:20px;border-top:1px solid #e4d7cf}
+.collection .toolbar{margin:12px 0}
+.collection-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:16px}
+.collection-card{display:grid;align-content:start;gap:6px;min-width:0}
+.collection-card .book{width:100%;height:auto;aspect-ratio:2/3}
+.collection-card small{overflow-wrap:anywhere}
+.collection-summary{margin:8px 0}
 </style>
 <header><strong>OnBookshelf</strong><div class="actions"><button id="home">Minha estante</button><button id="account" hidden>Entrar</button></div></header>
 <section id="accountPanel" hidden><div class="actions"><button id="openGoodreads" hidden>Importar do Goodreads</button><button id="importLocal" hidden>Importar livros deste navegador</button><button id="retryCloud" hidden>Tentar carregar novamente</button></div><p id="accountStatus" role="status"></p></section><main><div class="intro"><div><h1 id="heading">Minha estante</h1><p id="count"></p></div><div class="actions"><button id="list">Ver em lista</button><button id="retro">Retrospectiva</button><button id="add" class="primary">+ Adicionar livro</button></div></div><section id="content"></section></main>
@@ -38,6 +45,7 @@ dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 <div class="pair"><label>País de origem do autor<input name="country"></label><label>Idioma da edição<input name="language"></label></div>
 <div class="actions"><button type="button" id="findCover" aria-controls="coverOptions">Buscar capa</button><button type="button" id="catalog">Buscar edições</button></div><div id="coverOptions" class="cover-options" role="group" aria-label="Capas encontradas"></div><p id="coverSearchStatus" class="muted" role="status"></p><div id="matches" class="actions" aria-live="polite"></div>
 <details><summary>Usar link de uma imagem da capa</summary><label>Link direto da imagem (HTTPS)<input id="coverLink" type="url" placeholder="https://…"></label><button type="button" id="applyCoverLink">Aplicar capa</button></details>
+<div class="pair"><label>Exemplar físico<select name="ownership"><option value="">A confirmar</option><option value="yes">Tenho</option><option value="no">Não tenho</option></select></label><label>Gênero<input name="genre" maxlength="80" placeholder="Ex.: Romance histórico"></label></div>
 <label>Status<select name="status"><option>Quero ler</option><option>Lendo</option><option>Lido</option></select></label>
 <div id="reading" class="pair" hidden><label>Data de conclusão<input name="date" type="date"></label><label>Avaliação<select name="rating"><option value="">Sem nota</option><option value="1">★</option><option value="2">★★</option><option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option></select></label></div>
 <div class="actions"><button class="primary">Salvar edição</button><button type="button" id="another">Adicionar outra edição</button><button type="button" id="cancel">Fechar</button></div><p id="notice" class="muted" role="status"></p></form></dialog>
@@ -82,6 +90,7 @@ let books;
 try { books = JSON.parse(localStorage.getItem(key)) || structuredClone(samples); }
 catch { books = structuredClone(samples); }
 let photoData = '', searchGeneration = 0;
+const collectionFilters={scope:'owned',read:'',genre:'',country:'',query:''};
 let view = 'shelf', filter = '', query = '', country = '', draft, cards = [], position = 0;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const options = (values, selected) => values.map(value => '<option'+(value===selected?' selected':'')+'>'+esc(value)+'</option>').join('');
@@ -90,7 +99,7 @@ function show(mode, status=''){
 }
 function render(){
   byId('heading').textContent=view==='shelf'?'Minha estante':'Minha biblioteca';
-  byId('count').textContent=books.length+' '+(books.length===1?'edição no acervo':'edições no acervo');
+  byId('count').textContent=books.length+' '+(books.length===1?'edição cadastrada':'edições cadastradas');
   const content=byId('content');
   if(view==='list'){
     const countries=[...new Set(books.map(book=>book.country).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
@@ -109,8 +118,55 @@ function render(){
     const covers=group.map(book=>'<button class="book" data-book="'+esc(book.id)+'" aria-label="'+esc(book.title)+'">'+(book.cover?'<img src="'+esc(book.cover)+'" alt="">':'<span>'+esc(book.title)+'</span>')+'</button>').join('');
     return '<section class="shelf"><div class="shelf-head"><h2>'+title+'</h2><span>'+group.length+'</span><button data-filter="'+status+'">Ver todos</button></div><div class="rail">'+covers+'</div><div class="plank"></div></section>';
   }).join('');
-  content.innerHTML=shelves||'<button id="first" class="primary">Adicionar meu primeiro livro</button>';
-  if(!shelves)byId('first').onclick=()=>openEditor();
+  content.innerHTML=shelves+`<section class="collection" aria-labelledby="collectionTitle">
+    <div class="intro"><div><h2 id="collectionTitle">Meu acervo</h2><p id="collectionCount" class="collection-summary"></p></div>
+    <button id="addPhysical" class="primary">+ Adicionar exemplar físico</button></div>
+    <div id="collectionFilters" class="toolbar">
+      <select data-collection="scope" aria-label="Exemplares"><option value="owned">Meus exemplares físicos</option><option value="pending">Posse a confirmar</option></select>
+      <input type="search" data-collection="query" aria-label="Buscar no acervo" placeholder="Buscar título ou autor">
+      <select data-collection="read" aria-label="Leitura"><option value="">Todas as leituras</option><option value="unread">Ainda não lidos</option><option value="read">Lidos</option><option value="reading">Lendo</option></select>
+      <select data-collection="genre" aria-label="Gênero"></select>
+      <select data-collection="country" aria-label="País de origem do autor"></select>
+    </div><div id="collectionResults"></div></section>`;
+  byId('addPhysical').onclick=()=>openEditor(null,null,true);
+  const controls=byId('collectionFilters');
+  for(const control of controls.querySelectorAll('input,select')){
+    const name=control.dataset.collection;
+    if(name!=='genre'&&name!=='country')control.value=collectionFilters[name];
+    control.addEventListener(name==='query'?'input':'change',()=>{
+      collectionFilters[name]=control.value;
+      renderCollection();
+    });
+  }
+  renderCollection();
+}
+function renderCollection(){
+  const physicalCount=books.filter(book=>book.ownedPhysical===true).length;
+  const pendingCount=books.filter(book=>book.ownedPhysical==null).length;
+  byId('collectionCount').textContent=physicalCount+' '+(physicalCount===1?'exemplar físico':'exemplares físicos')
+    +(pendingCount?' · '+pendingCount+' a confirmar':'');
+  const group=books.filter(book=>collectionFilters.scope==='owned'?book.ownedPhysical===true:book.ownedPhysical==null);
+  for(const [field,label] of [['genre','Todos os gêneros'],['country','Todos os países']]){
+    const values=new Map();
+    for(const book of group)if(book[field])values.set(norm(book[field]),book[field]);
+    const choices=[...values].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR'));
+    if(!values.has(collectionFilters[field]))collectionFilters[field]='';
+    const select=byId('collectionFilters').querySelector('[data-collection="'+field+'"]');
+    select.innerHTML='<option value="">'+label+'</option>'+choices.map(([value,text])=>'<option value="'+esc(value)+'">'+esc(text)+'</option>').join('');
+    select.value=collectionFilters[field];
+  }
+  const matches=group.filter(book=>{
+    const {read,genre,country,query}=collectionFilters;
+    const matchesRead=!read||(read==='unread'&&book.status!=='Lido')||(read==='read'&&book.status==='Lido')||(read==='reading'&&book.status==='Lendo');
+    return matchesRead&&(!genre||norm(book.genre||'')===genre)&&(!country||norm(book.country||'')===country)
+      &&norm(book.title+' '+book.author).includes(norm(query));
+  }).sort((a,b)=>a.title.localeCompare(b.title,'pt-BR'));
+  byId('collectionResults').innerHTML=matches.length?'<div class="collection-grid">'+matches.map(book=>
+    '<article class="collection-card"><button class="book" data-book="'+esc(book.id)+'" aria-label="'+esc(book.title)+'">'
+    +(book.cover?'<img loading="lazy" src="'+esc(book.cover)+'" alt="">':'<span>'+esc(book.title)+'</span>')
+    +'</button><small>'+esc([book.status,book.genre,book.country].filter(Boolean).join(' · '))+'</small></article>').join('')+'</div>'
+    :'<p class="muted">'+(group.length?'Nenhum livro com esses filtros.':collectionFilters.scope==='pending'
+      ?'Nenhum exemplar para confirmar.':'Adiciona um exemplar físico ou confirma a posse dos livros já cadastrados.')+'</p>';
 }
 function renderTable(){
   const rows=books.filter(book=>(!filter||book.status===filter)&&(!country||book.country===country)&&norm(book.title+' '+book.author).includes(norm(query)));
@@ -140,7 +196,7 @@ byId('applyCoverLink').onclick=async()=>{
     button.disabled=false;
   }
 };
-function openEditor(book, parent){
+function openEditor(book, parent, physical=false){
   form.reset();
   searchGeneration++;
   photoData='';
@@ -158,6 +214,8 @@ function openEditor(book, parent){
   byId('notice').textContent='';
   for(const name of ['title','author','country','language','date','rating'])fields[name].value=book?.[name] ?? (['author','country'].includes(name)?parent?.[name]||'':'');
   fields.status.value=book?.status||'Quero ler';
+  fields.genre.value=book?.genre||parent?.genre||'';
+  fields.ownership.value=physical||book?.ownedPhysical===true?'yes':book?.ownedPhysical===false?'no':'';
   byId('reading').hidden=fields.status.value!=='Lido';
   preview();
   if(!editor.open)editor.showModal();
@@ -374,7 +432,12 @@ form.onsubmit=async event=>{
   const existing=books.find(b=>b.id!==draft.id&&draft.catalogId&&b.catalogId===draft.catalogId);
   if(existing){byId('notice').innerHTML='Essa edição já está na estante. <button type="button" data-book="'+esc(existing.id)+'">Ver edição cadastrada</button>';return}
   if(values.status!=='Lido'){values.date='';values.rating=''}
-  const saved={...draft,...values,work:draft.work||crypto.randomUUID()};
+  const ownedPhysical=values.ownership==='yes'?true:values.ownership==='no'?false:null;
+  delete values.ownership;
+  if(cloudUser&&!collectionCloudReady&&(ownedPhysical!=null||values.genre)){
+    byId('notice').textContent='Aplica o SQL do acervo no Supabase para guardar a posse e o gênero.';return;
+  }
+  const saved={...draft,...values,ownedPhysical,work:draft.work||crypto.randomUUID()};
   const updated=books.some(b=>b.id===saved.id)?books.map(b=>b.id===saved.id?saved:b):[...books,saved];
   const next=updated.map(b=>b.work===saved.work?{...b,author:saved.author,country:saved.country}:b);
   const submit=form.querySelector('button.primary');
@@ -419,7 +482,7 @@ document.addEventListener('error',event=>{
 },true);
 function exportCsv(){
   const quote=value=>'"'+String(value??'').replace(/^[=+@\-\t\r]/,"'$&").replaceAll('"','""')+'"';
-  const data=[['Título','Autor','Idioma','País de origem do autor','Status','Data de conclusão','Nota'],...books.map(b=>[b.title,b.author,b.language,b.country,b.status,b.date,b.rating])];
+  const data=[['Título','Autor','Idioma','País de origem do autor','Status','Data de conclusão','Nota','Gênero','Exemplar físico'],...books.map(b=>[b.title,b.author,b.language,b.country,b.status,b.date,b.rating,b.genre,b.ownedPhysical===true?'Sim':b.ownedPhysical===false?'Não':'A confirmar'])];
   download(new Blob(['\ufeff'+data.map(row=>row.map(quote).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'minha-biblioteca.csv');
 }
 function wrap(ctx,text,width){
@@ -585,16 +648,19 @@ byId('list').onclick=()=>show('list');
 byId('add').onclick=()=>openEditor();
 let cloud,cloudUser,cloudReady=false,accountVersion=0;
 const accountStatus=byId('accountStatus');
+let collectionCloudReady=false;
+const collectionColumns=',owned_physical,genre';
 const bookColumns='id,title,author,country,language,cover,catalog_id,work_id,status,finished_on,rating';
 function toRow(book,userId){
   return {user_id:userId,id:book.id,title:book.title,author:book.author,country:book.country||null,
     language:book.language||null,cover:book.cover||null,catalog_id:book.catalogId||null,
-    work_id:book.work||null,status:book.status,finished_on:book.date||null,rating:book.rating?Number(book.rating):null};
+    work_id:book.work||null,status:book.status,finished_on:book.date||null,rating:book.rating?Number(book.rating):null,
+    ...(collectionCloudReady?{owned_physical:book.ownedPhysical??null,genre:book.genre||null}:{})};
 }
 function fromRow(row){
   return {id:row.id,title:row.title,author:row.author,country:row.country||'',language:row.language||'',
     cover:row.cover||'',catalogId:row.catalog_id||'',work:row.work_id||'',status:row.status,
-    date:row.finished_on||'',rating:row.rating??'',goodreadsId:row.goodreads_id||''};
+    date:row.finished_on||'',rating:row.rating??'',goodreadsId:row.goodreads_id||'',ownedPhysical:row.owned_physical??null,genre:row.genre||''};
 }
 function localImportCandidates(){
   try {
@@ -616,12 +682,13 @@ async function loadCloud(){
   accountStatus.textContent='Carregando tua biblioteca…';
   try{
     const records=[];
-    let columns=bookColumns+',goodreads_id';
+    const columnSets=[bookColumns+',goodreads_id'+collectionColumns,bookColumns+',goodreads_id',bookColumns+collectionColumns,bookColumns];
+    let columnSet=0;
     for(let offset=0;;){
-      const {data,error}=await cloud.from('books').select(columns).eq('user_id',user.id)
+      const {data,error}=await cloud.from('books').select(columnSets[columnSet]).eq('user_id',user.id)
         .order('created_at').order('id').range(offset,offset+99);
       if(version!==accountVersion)return;
-      if(error?.code==='42703'&&columns!==bookColumns){columns=bookColumns;continue;}
+      if(error?.code==='42703'&&!offset&&columnSet<columnSets.length-1){columnSet++;continue;}
       if(error)throw error;
       records.push(...data);
       if(data.length<100)break;
@@ -629,12 +696,13 @@ async function loadCloud(){
     }
     books=records.map(fromRow);
     cloudReady=true;
-    byId('openGoodreads').hidden=columns===bookColumns;
+    collectionCloudReady=columnSets[columnSet].includes('owned_physical');
+    byId('openGoodreads').hidden=!columnSets[columnSet].includes('goodreads_id');
     document.querySelector('main').hidden=false;
     byId('libraryFooter').textContent='Biblioteca guardada na tua conta.';
     const stored=new Set(books.map(book=>book.id));
     byId('importLocal').hidden=!localImportCandidates().some(book=>!stored.has(book.id));
-    accountStatus.textContent='';
+    accountStatus.textContent=collectionCloudReady?'':'Aplica o SQL do acervo no Supabase para guardar a posse e o gênero.';
     show('shelf');
   }catch{
     if(version!==accountVersion)return;
@@ -645,6 +713,8 @@ async function loadCloud(){
 function setAccount(user){
   if(cloudUser?.id===user?.id)return;
   cloudUser=user;
+  collectionCloudReady=false;
+  Object.assign(collectionFilters,{scope:'owned',read:'',genre:'',country:'',query:''});
   ++accountVersion;
   cloudReady=false;
   if(editor.open)editor.close();
@@ -665,6 +735,9 @@ byId('importLocal').onclick=async()=>{
   const known=new Set(books.map(book=>book.id));
   const records=localImportCandidates().filter(book=>!known.has(book.id));
   if(!records.length)return;
+  if(!collectionCloudReady&&records.some(book=>book.ownedPhysical!=null||book.genre)){
+    accountStatus.textContent='Aplica o SQL do acervo no Supabase para importar a posse e o gênero.';return;
+  }
   const user=cloudUser,version=accountVersion;
   const button=byId('importLocal');
   button.disabled=true;
