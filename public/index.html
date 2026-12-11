@@ -42,7 +42,7 @@ dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 <p class="muted">Registros marcados para revisão ficam de fora. Leituras concluídas atualizam o status para Lido. Capas, país e idioma já cadastrados são preservados.</p>
 <p id="goodreadsStatus" role="status"></p>
 <ul id="goodreadsPreview" style="max-height:25dvh;overflow:auto"></ul>
-<div class="actions"><button id="goodreadsSave" class="primary" disabled>Confirmar importação</button><button id="goodreadsClose">Fechar</button></div>
+<div class="actions"><button id="goodreadsSave" class="primary" disabled>Confirmar importação</button><button id="goodreadsCovers" disabled>Buscar capas dos importados</button><button id="goodreadsClose">Fechar</button></div>
 </dialog>
 <dialog id="loginDialog" aria-labelledby="loginTitle">
 <form id="loginForm"><h2 id="loginTitle">Entrar no OnBookshelf</h2>
@@ -616,6 +616,8 @@ function parseGoodreadsCsv(input) {
   const columns = ['Book Id','Title','Author','Exclusive Shelf','Date Read','My Rating'];
   const index = Object.fromEntries(columns.map(name=>[name,header.indexOf(name)]));
   if (Object.values(index).includes(-1)) throw new Error('Seleciona o CSV exportado pelo Goodreads.');
+  index.ISBN = header.indexOf('ISBN');
+  index.ISBN13 = header.indexOf('ISBN13');
   const statusByShelf = {read:'Lido','currently-reading':'Lendo','to-read':'Quero ler'};
   const seen = new Set();
   const books = [];
@@ -631,13 +633,19 @@ function parseGoodreadsCsv(input) {
       if(Number.isFinite(parsed.valueOf())&&parsed.toISOString().slice(0,10)===rawDate)date=rawDate;
     }
     const rating=Number(get('My Rating'));
-    books.push({id,title,author,status,date,rating:status==='Lido'&&Number.isInteger(rating)&&rating>=1&&rating<=5?rating:null});
+    const isbns=[get('ISBN13'),get('ISBN')]
+      .map(value=>value.replace(/[="\s-]/g,'').toUpperCase())
+      .filter(value=>/^(?:\d{13}|\d{9}[\dX])$/.test(value));
+    books.push({id,title,author,status,date,isbns,rating:status==='Lido'&&Number.isInteger(rating)&&rating>=1&&rating<=5?rating:null});
     seen.add(id);
   }
   return books;
 }
 const goodreadsDialog = byId('goodreadsDialog');
 let goodreadsEntries = [], goodreadsPlan = [];
+function missingGoodreadsCovers() {
+  return goodreadsPlan.filter(({entry,existing})=>existing?.goodreadsId===entry.id&&!existing.cover);
+}
 function previewGoodreads() {
   const selected = goodreadsEntries.filter(entry=>byId('goodreadsFilter').value==='all'||entry.status==='Lido');
   goodreadsPlan = selected.map(entry=>{
@@ -661,6 +669,7 @@ function previewGoodreads() {
     : 'Nenhum livro no filtro selecionado.';
   byId('goodreadsPreview').innerHTML=goodreadsPlan.map(({entry,action})=>
     '<li><strong>'+esc(entry.title)+'</strong> · '+esc(entry.author)+' · '+esc(action)+'</li>').join('');
+  byId('goodreadsCovers').disabled=!missingGoodreadsCovers().length;
   byId('goodreadsSave').disabled=!goodreadsPlan.some(item=>item.action!=='Revisar');
 }
 byId('openGoodreads').onclick=()=>{
@@ -669,6 +678,7 @@ byId('openGoodreads').onclick=()=>{
   byId('goodreadsFilter').value='read';
   byId('goodreadsPreview').textContent='';
   byId('goodreadsStatus').textContent='';
+  byId('goodreadsCovers').disabled=true;
   byId('goodreadsSave').disabled=true;
   goodreadsEntries=[];goodreadsPlan=[];
   goodreadsDialog.showModal();
@@ -678,6 +688,7 @@ byId('goodreadsFilter').onchange=previewGoodreads;
 byId('goodreadsFile').onchange=async event=>{
   const file=event.target.files[0];
   goodreadsEntries=[];goodreadsPlan=[];
+  byId('goodreadsCovers').disabled=true;
   byId('goodreadsSave').disabled=true;
   byId('goodreadsPreview').textContent='';
   if(!file)return;
@@ -694,7 +705,7 @@ byId('goodreadsSave').onclick=async()=>{
   if(!cloudUser||!cloudReady)return;
   const user=cloudUser, version=accountVersion;
   const plan=goodreadsPlan.filter(item=>item.action!=='Revisar');
-  for(const id of ['goodreadsSave','goodreadsFile','goodreadsFilter','goodreadsClose'])byId(id).disabled=true;
+  for(const id of ['goodreadsSave','goodreadsCovers','goodreadsFile','goodreadsFilter','goodreadsClose'])byId(id).disabled=true;
   byId('goodreadsStatus').textContent='Importando…';
   try{
     for(const {entry,existing} of plan){
@@ -722,7 +733,74 @@ byId('goodreadsSave').onclick=async()=>{
     byId('goodreadsStatus').textContent='A importação parou. Confere se o SQL do Goodreads foi aplicado e tenta de novo. Os registros já importados não serão duplicados.';
   }finally{
     for(const id of ['goodreadsFile','goodreadsFilter','goodreadsClose'])byId(id).disabled=false;
+    byId('goodreadsCovers').disabled=!cloudReady||!missingGoodreadsCovers().length;
     byId('goodreadsSave').disabled=!cloudReady||!goodreadsPlan.some(item=>item.action!=='Revisar');
+  }
+};
+function checkCover(url) {
+  return new Promise(resolve=>{
+    const img=new Image();
+    const finish=found=>{
+      clearTimeout(timeout);
+      img.onload=img.onerror=null;
+      resolve(found?url:'');
+    };
+    const timeout=setTimeout(()=>finish(false),5000);
+    img.onload=()=>finish(img.naturalWidth>1&&img.naturalHeight>1);
+    img.onerror=()=>finish(false);
+    img.src=url;
+  });
+}
+async function findGoodreadsCover(entry) {
+  for(const isbn of entry.isbns){
+    const cover=await checkCover('https://covers.openlibrary.org/b/isbn/'+isbn+'-M.jpg?default=false');
+    if(cover)return cover;
+  }
+  const title=entry.title.replace(/\s*\([^)]*#\d+[^)]*\)\s*$/,'');
+  const params=new URLSearchParams({title,author:entry.author});
+  const response=await fetch('/.netlify/functions/catalog?'+params,{signal:AbortSignal.timeout(12000)});
+  if(!response.ok)throw new Error('Catálogo indisponível');
+  const result=await response.json();
+  const match=result.books.find(book=>norm(book.title)===norm(title)&&norm(book.author)===norm(entry.author)
+    &&/^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg\?default=false$/.test(book.cover));
+  return match?checkCover(match.cover):'';
+}
+byId('goodreadsCovers').onclick=async()=>{
+  if(!cloudUser||!cloudReady)return;
+  const user=cloudUser,version=accountVersion;
+  const plan=missingGoodreadsCovers();
+  const status=byId('goodreadsStatus');
+  for(const id of ['goodreadsSave','goodreadsCovers','goodreadsFile','goodreadsFilter','goodreadsClose'])byId(id).disabled=true;
+  let saved=0,missing=0,failed=0;
+  try{
+    for(const [index,{entry,existing}] of plan.entries()){
+      if(version!==accountVersion)return;
+      status.textContent='Buscando capas… '+(index+1)+' de '+plan.length;
+      if(index)await new Promise(resolve=>setTimeout(resolve,850));
+      if(version!==accountVersion)return;
+      try{
+        const cover=await findGoodreadsCover(entry);
+        if(version!==accountVersion)return;
+        if(!cover){missing++;continue;}
+        const {data,error}=await cloud.from('books').update({cover})
+          .eq('user_id',user.id).eq('id',existing.id).eq('goodreads_id',entry.id)
+          .or('cover.is.null,cover.eq.').select('id');
+        if(error)throw error;
+        saved+=data.length;
+      }catch{
+        failed++;
+      }
+    }
+    if(version!==accountVersion)return;
+    await loadCloud();
+    if(version!==accountVersion)return;
+    if(cloudReady)previewGoodreads();
+    status.textContent=saved+' capas salvas · '+missing+' sem correspondência.'
+      +(failed?' '+failed+' buscas ou gravações falharam. Tu pode tentar de novo.':'');
+  }finally{
+    for(const id of ['goodreadsFile','goodreadsFilter','goodreadsClose'])byId(id).disabled=false;
+    byId('goodreadsSave').disabled=!cloudReady||!goodreadsPlan.some(item=>item.action!=='Revisar');
+    byId('goodreadsCovers').disabled=!cloudReady||!missingGoodreadsCovers().length;
   }
 };
 goodreadsDialog.addEventListener('cancel',event=>{
