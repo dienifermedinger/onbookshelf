@@ -24,14 +24,20 @@ dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 .story-arrow.left{left:0}.story-arrow.right{right:0}
 .story-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.story-footer p{margin:6px 0}
 @media(max-width:620px){.shelf{padding-inline:12px}.intro{margin-bottom:24px}.shelf-head button{font-size:14px}}
-#accountPanel{max-width:1160px;margin:18px auto 0;padding:0 30px} #accountPanel p{margin:8px 0}</style>
+#accountPanel{max-width:1160px;margin:18px auto 0;padding:0 30px} #accountPanel p{margin:8px 0}.cover-options{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:10px;margin:10px 0}
+.cover-options:empty{display:none}
+.cover-option{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;padding:8px;font-size:.85rem;overflow-wrap:anywhere}
+.cover-option img{width:100%;height:125px;object-fit:contain}
+.cover-option[aria-pressed="true"]{outline:2px solid #772e46;outline-offset:1px}
+</style>
 <header><strong>OnBookshelf</strong><div class="actions"><button id="home">Minha estante</button><button id="account" hidden>Entrar</button></div></header>
 <section id="accountPanel" hidden><div class="actions"><button id="openGoodreads" hidden>Importar do Goodreads</button><button id="importLocal" hidden>Importar livros deste navegador</button><button id="retryCloud" hidden>Tentar carregar novamente</button></div><p id="accountStatus" role="status"></p></section><main><div class="intro"><div><h1 id="heading">Minha estante</h1><p id="count"></p></div><div class="actions"><button id="list">Ver em lista</button><button id="retro">Retrospectiva</button><button id="add" class="primary">+ Adicionar livro</button></div></div><section id="content"></section></main>
 <footer id="libraryFooter">Protótipo com livros de exemplo. Alterações são salvas neste navegador.</footer>
 <dialog id="editor"><form id="form"><h2 id="formTitle"></h2><div class="actions" id="modes"><button type="button" id="manual">Preencher manualmente</button><button type="button" id="usePhoto">Usar foto da capa</button></div><div id="photoBox" hidden><label>Selecionar foto<input id="photo" type="file" accept="image/*"></label><p class="muted">A identificação envia a foto ao Gemini e está disponível com login. Tu também pode preencher os campos manualmente.</p><button type="button" id="identify" disabled>Identificar pela foto</button><p id="photoStatus" class="muted" role="status"></p></div><img class="preview" id="coverPreview" alt="Prévia da capa" hidden>
 <label>Título<input name="title" required></label><label>Autor<input name="author" required></label>
 <div class="pair"><label>País de origem do autor<input name="country"></label><label>Idioma da edição<input name="language"></label></div>
-<button type="button" id="catalog">Buscar edições e capas</button><div id="matches" class="actions" aria-live="polite"></div>
+<div class="actions"><button type="button" id="findCover" aria-controls="coverOptions">Buscar capa</button><button type="button" id="catalog">Buscar edições</button></div><div id="coverOptions" class="cover-options" role="group" aria-label="Capas encontradas"></div><div id="matches" class="actions" aria-live="polite"></div>
+<details><summary>Usar link de uma imagem da capa</summary><label>Link direto da imagem (HTTPS)<input id="coverLink" type="url" placeholder="https://…"></label><button type="button" id="applyCoverLink">Aplicar capa</button></details>
 <label>Status<select name="status"><option>Quero ler</option><option>Lendo</option><option>Lido</option></select></label>
 <div id="reading" class="pair" hidden><label>Data de conclusão<input name="date" type="date"></label><label>Avaliação<select name="rating"><option value="">Sem nota</option><option value="1">★</option><option value="2">★★</option><option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option></select></label></div>
 <div class="actions"><button class="primary">Salvar edição</button><button type="button" id="another">Adicionar outra edição</button><button type="button" id="cancel">Fechar</button></div><p id="notice" class="muted" role="status"></p></form></dialog>
@@ -114,6 +120,25 @@ function preview(){
   byId('coverPreview').hidden=!draft.cover;
   if(draft.cover)byId('coverPreview').src=draft.cover;
 }
+byId('applyCoverLink').onclick=async()=>{
+  const url=byId('coverLink').value.trim();
+  const notice=byId('notice'), button=byId('applyCoverLink'), record=draft;
+  if(!/^https:\/\//i.test(url)){notice.textContent='Cola um link direto de imagem que comece com https://.';return;}
+  button.disabled=true;
+  notice.textContent='Conferindo a imagem…';
+  try{
+    const cover=await checkCover(url);
+    if(record!==draft||!editor.open)return;
+    if(!cover){notice.textContent='O link não abriu uma imagem. Tenta copiar o endereço da imagem da capa.';return;}
+    searchGeneration++;
+    draft.cover=cover;
+    byId('coverOptions').replaceChildren();
+    preview();
+    notice.textContent='Capa aplicada. Salva a edição para concluir.';
+  }finally{
+    button.disabled=false;
+  }
+};
 function openEditor(book, parent){
   form.reset();
   searchGeneration++;
@@ -126,6 +151,7 @@ function openEditor(book, parent){
   byId('modes').hidden=!!book;
   byId('photoBox').hidden=true;
   byId('matches').replaceChildren();
+  byId('coverOptions').replaceChildren();
   byId('notice').textContent='';
   for(const name of ['title','author','country','language','date','rating'])fields[name].value=book?.[name] ?? (['author','country'].includes(name)?parent?.[name]||'':'');
   fields.status.value=book?.status||'Quero ler';
@@ -169,6 +195,7 @@ async function searchCatalog(){
   const request=++searchGeneration;
   const title=fields.title.value.trim(),author=fields.author.value.trim();
   const matches=byId('matches');
+  byId('coverOptions').replaceChildren();
   matches.replaceChildren();
   if(!title&&!/^OL\d+W$/.test(draft.work)){byId('notice').textContent='Preencha o título para buscar.';return}
   byId('notice').textContent='Buscando edições…';
@@ -197,6 +224,67 @@ async function searchCatalog(){
   }
 }
 byId('catalog').onclick=searchCatalog;
+byId('findCover').onclick=async()=>{
+  const request=++searchGeneration;
+  const originalTitle=fields.title.value.trim(),author=fields.author.value.trim();
+  const title=originalTitle.replace(/\s*\([^)]*#\d+[^)]*\)\s*$/,'');
+  const options=byId('coverOptions'), notice=byId('notice');
+  const isCurrent=()=>editor.open&&request===searchGeneration
+    &&fields.title.value.trim()===originalTitle&&fields.author.value.trim()===author;
+  options.replaceChildren();
+  byId('matches').replaceChildren();
+  if(!title){notice.textContent='Preenche o título para buscar capas.';return;}
+  notice.textContent='Buscando capas…';
+  try{
+    const params=new URLSearchParams({title,author});
+    const response=await fetch('/.netlify/functions/catalog?'+params,{signal:AbortSignal.timeout(12000)});
+    if(!response.ok)throw new Error('Catálogo indisponível');
+    const data=await response.json();
+    if(!isCurrent())return;
+    const covers=new Set();
+    const candidates=data.books.filter(book=>{
+      if(!/^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg\?default=false$/.test(book.cover)
+        ||covers.has(book.cover))return false;
+      covers.add(book.cover);
+      return true;
+    });
+    const checked=await Promise.all(candidates.map(async book=>await checkCover(book.cover)?book:null));
+    if(!isCurrent())return;
+    const available=checked.filter(Boolean);
+    notice.textContent=available.length
+      ?'Escolhe uma capa e salva a edição.'
+      :'Nenhuma capa encontrada. Tu pode usar o link direto de uma imagem.';
+    for(const book of available){
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='cover-option';
+      button.setAttribute('aria-pressed',String(draft.cover===book.cover));
+      const img=document.createElement('img');
+      img.src=book.cover;
+      img.alt='';
+      const label=document.createElement('span');
+      label.textContent=[book.title,book.language].filter(Boolean).join(' · ');
+      button.append(img,label);
+      button.onclick=()=>{
+        if(!isCurrent())return;
+        draft.cover=book.cover;
+        for(const option of options.children)option.setAttribute('aria-pressed',String(option===button));
+        preview();
+        notice.textContent='Capa escolhida. Salva a edição para concluir.';
+      };
+      options.append(button);
+    }
+  }catch{
+    if(isCurrent())notice.textContent='A busca de capas está indisponível. Tenta de novo ou usa o link de uma imagem.';
+  }
+};
+for(const field of [fields.title,fields.author])field.addEventListener('input',()=>{
+  if(byId('coverOptions').childElementCount||byId('notice').textContent==='Buscando capas…'){
+    searchGeneration++;
+    byId('coverOptions').replaceChildren();
+    byId('notice').textContent='';
+  }
+});
 byId('identify').onclick=async()=>{
   const record=draft, button=byId('identify');
   if(!cloudUser){byId('photoStatus').textContent='Entra na tua conta para identificar a capa.';return}
@@ -758,12 +846,50 @@ async function findGoodreadsCover(entry) {
   }
   const title=entry.title.replace(/\s*\([^)]*#\d+[^)]*\)\s*$/,'');
   const params=new URLSearchParams({title,author:entry.author});
-  const response=await fetch('/.netlify/functions/catalog?'+params,{signal:AbortSignal.timeout(12000)});
-  if(!response.ok)throw new Error('Catálogo indisponível');
+  let catalogError;
+  try{
+    const response=await fetch('/.netlify/functions/catalog?'+params,{signal:AbortSignal.timeout(12000)});
+    if(!response.ok)throw new Error('Catálogo indisponível');
+    const result=await response.json();
+    const match=result.books.find(book=>norm(book.title)===norm(title)&&norm(book.author)===norm(entry.author)
+      &&/^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg\?default=false$/.test(book.cover));
+    if(match){
+      const cover=await checkCover(match.cover);
+      if(cover)return cover;
+    }
+  }catch(error){
+    catalogError=error;
+  }
+  const alternative=await findGoogleCover(entry);
+  if(!alternative&&catalogError)throw catalogError;
+  return alternative;
+}
+let googleCoverBlockedUntil=0;
+async function findGoogleCover({isbns}) {
+  if(!isbns.length)return '';
+  if(Date.now()<googleCoverBlockedUntil)throw new Error('Google Books temporariamente indisponível');
+  const params=new URLSearchParams({
+    q:'isbn:'+isbns[0],maxResults:'5',fields:'items(volumeInfo(industryIdentifiers,imageLinks))'
+  });
+  const response=await fetch('https://www.googleapis.com/books/v1/volumes?'+params,
+    {signal:AbortSignal.timeout(6000)});
+  if(!response.ok){
+    googleCoverBlockedUntil=Date.now()+60000;
+    throw new Error('Google Books temporariamente indisponível');
+  }
   const result=await response.json();
-  const match=result.books.find(book=>norm(book.title)===norm(title)&&norm(book.author)===norm(entry.author)
-    &&/^https:\/\/covers\.openlibrary\.org\/b\/id\/\d+-M\.jpg\?default=false$/.test(book.cover));
-  return match?checkCover(match.cover):'';
+  for(const item of result.items||[]){
+    const info=item.volumeInfo;
+    if(!info?.industryIdentifiers?.some(({identifier})=>isbns.includes(identifier)))continue;
+    const thumbnail=info.imageLinks?.thumbnail||info.imageLinks?.smallThumbnail;
+    if(!thumbnail)continue;
+    const url=new URL(thumbnail);
+    if(url.hostname!=='books.google.com')continue;
+    url.protocol='https:';
+    const cover=await checkCover(url.href);
+    if(cover)return cover;
+  }
+  return '';
 }
 byId('goodreadsCovers').onclick=async()=>{
   if(!cloudUser||!cloudReady)return;
@@ -810,3 +936,4 @@ goodreadsDialog.addEventListener('cancel',event=>{
 render();
 void setupCloud();
 </script></html>
+<script async src="/.netlify/scripts/hud?variant=public" data-nf-variant="public" data-netlify-site-id="d59bb470-8673-42c0-8ccc-c5dbf3fb2f58" data-app-host="app.netlify.com" data-account-tier="free"></script>
