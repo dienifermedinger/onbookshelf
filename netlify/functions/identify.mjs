@@ -51,7 +51,16 @@ export default async function identify(request) {
       })
     });
     if (response.status === 429) return reply(429, 'O Gemini atingiu o limite do momento. Tenta mais tarde.');
-    if (!response.ok) throw new Error('gemini');
+    if (response.status === 401 || response.status === 403) {
+      return reply(502, 'O Google recusou o acesso. Confere a chave do Gemini e as permissões do projeto.');
+    }
+    if (response.status === 404) return reply(502, 'O modelo configurado não está disponível na API do Gemini.');
+    if (!response.ok) {
+      const details = await response.json().catch(()=>null);
+      const reason = details?.error?.details?.find(detail=>detail.reason==='API_KEY_INVALID');
+      if (reason) return reply(502, 'O Gemini recusou a chave configurada no Netlify.');
+      return reply(502, 'O Gemini recusou a solicitação (HTTP '+response.status+').');
+    }
     const output = await response.json();
     const result = JSON.parse(output.candidates?.[0]?.content?.parts?.map(part=>part.text||'').join('')||'{}');
     const clean = value => typeof value === 'string' ? value.trim().slice(0,250) : '';
