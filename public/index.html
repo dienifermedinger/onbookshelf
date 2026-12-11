@@ -28,7 +28,7 @@ dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 <header><strong>OnBookshelf</strong><div class="actions"><button id="home">Minha estante</button><button id="account" hidden>Entrar</button></div></header>
 <section id="accountPanel" hidden><div class="actions"><button id="importLocal" hidden>Importar livros deste navegador</button><button id="retryCloud" hidden>Tentar carregar novamente</button></div><p id="accountStatus" role="status"></p></section><main><div class="intro"><div><h1 id="heading">Minha estante</h1><p id="count"></p></div><div class="actions"><button id="list">Ver em lista</button><button id="retro">Retrospectiva</button><button id="add" class="primary">+ Adicionar livro</button></div></div><section id="content"></section></main>
 <footer id="libraryFooter">Protótipo com livros de exemplo. Alterações são salvas neste navegador.</footer>
-<dialog id="editor"><form id="form"><h2 id="formTitle"></h2><div class="actions" id="modes"><button type="button" id="manual">Preencher manualmente</button><button type="button" id="usePhoto">Usar foto da capa</button></div><div id="photoBox" hidden><label>Selecionar foto<input id="photo" type="file" accept="image/*"></label><p class="muted">A identificação envia a foto ao serviço de IA. Tu também pode preencher os campos manualmente.</p><label>Código de acesso à identificação<input id="photoCode" type="password" autocomplete="off"></label><button type="button" id="identify" disabled>Identificar pela foto</button></div><img class="preview" id="coverPreview" alt="Prévia da capa" hidden>
+<dialog id="editor"><form id="form"><h2 id="formTitle"></h2><div class="actions" id="modes"><button type="button" id="manual">Preencher manualmente</button><button type="button" id="usePhoto">Usar foto da capa</button></div><div id="photoBox" hidden><label>Selecionar foto<input id="photo" type="file" accept="image/*"></label><p class="muted">A identificação envia a foto ao Gemini e está disponível com login. Tu também pode preencher os campos manualmente.</p><button type="button" id="identify" disabled>Identificar pela foto</button></div><img class="preview" id="coverPreview" alt="Prévia da capa" hidden>
 <label>Título<input name="title" required></label><label>Autor<input name="author" required></label>
 <div class="pair"><label>País de origem do autor<input name="country"></label><label>Idioma da edição<input name="language"></label></div>
 <button type="button" id="catalog">Buscar edições e capas</button><div id="matches" class="actions" aria-live="polite"></div>
@@ -182,17 +182,22 @@ async function searchCatalog(){
 byId('catalog').onclick=searchCatalog;
 byId('identify').onclick=async()=>{
   const record=draft, button=byId('identify');
+  if(!cloudUser){byId('notice').textContent='Entra na tua conta para identificar a capa.';return}
   button.disabled=true;
   byId('notice').textContent='Identificando a capa…';
   try{
+    const {data:sessionData}=await cloud.auth.getSession();
+    const token=sessionData.session?.access_token;
+    if(!token)throw new Error('Entra novamente na tua conta.');
+    if(record!==draft||!editor.open)return;
     const response=await fetch('/.netlify/functions/identify',{
-      method:'POST',headers:{'Content-Type':'application/json','X-Photo-Code':byId('photoCode').value},
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
       body:JSON.stringify({image:photoData})
     });
     const data=await response.json();
     if(record!==draft||!editor.open)return;
     if(!response.ok)throw new Error(data.error);
-    for(const name of ['title','author','country'])if(data[name]&&!fields[name].value.trim())fields[name].value=data[name];
+    for(const name of ['title','author'])if(data[name]&&!fields[name].value.trim())fields[name].value=data[name];
     if(fields.title.value.trim())await searchCatalog();
     else byId('notice').textContent='Não consegui identificar o título. Tu pode preencher manualmente.';
   }catch(error){
