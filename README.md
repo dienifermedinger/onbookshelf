@@ -37,3 +37,4 @@ Faça um novo deploy após configurar as variáveis. Digite o código no formul�
 4. Marque uma edição como **Lido**, confirme a data e dê 5 estrelas.
 5. Abra **Retrospectiva**, escolha o ano e baixe um story em PNG.
 6. Aplique um filtro em **Ver em lista** e exporte. O CSV inclui todo o acervo, com uma linha por edição.
+7. O OnBookshelf usa Supabase para login e biblioteca online.
