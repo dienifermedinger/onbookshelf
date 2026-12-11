@@ -26,7 +26,7 @@ dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 @media(max-width:620px){.shelf{padding-inline:12px}.intro{margin-bottom:24px}.shelf-head button{font-size:14px}}
 #accountPanel{max-width:1160px;margin:18px auto 0;padding:0 30px} #accountPanel p{margin:8px 0}</style>
 <header><strong>OnBookshelf</strong><div class="actions"><button id="home">Minha estante</button><button id="account" hidden>Entrar</button></div></header>
-<section id="accountPanel" hidden><div class="actions"><button id="importLocal" hidden>Importar livros deste navegador</button><button id="retryCloud" hidden>Tentar carregar novamente</button></div><p id="accountStatus" role="status"></p></section><main><div class="intro"><div><h1 id="heading">Minha estante</h1><p id="count"></p></div><div class="actions"><button id="list">Ver em lista</button><button id="retro">Retrospectiva</button><button id="add" class="primary">+ Adicionar livro</button></div></div><section id="content"></section></main>
+<section id="accountPanel" hidden><div class="actions"><button id="openGoodreads" hidden>Importar do Goodreads</button><button id="importLocal" hidden>Importar livros deste navegador</button><button id="retryCloud" hidden>Tentar carregar novamente</button></div><p id="accountStatus" role="status"></p></section><main><div class="intro"><div><h1 id="heading">Minha estante</h1><p id="count"></p></div><div class="actions"><button id="list">Ver em lista</button><button id="retro">Retrospectiva</button><button id="add" class="primary">+ Adicionar livro</button></div></div><section id="content"></section></main>
 <footer id="libraryFooter">Protótipo com livros de exemplo. Alterações são salvas neste navegador.</footer>
 <dialog id="editor"><form id="form"><h2 id="formTitle"></h2><div class="actions" id="modes"><button type="button" id="manual">Preencher manualmente</button><button type="button" id="usePhoto">Usar foto da capa</button></div><div id="photoBox" hidden><label>Selecionar foto<input id="photo" type="file" accept="image/*"></label><p class="muted">A identificação envia a foto ao Gemini e está disponível com login. Tu também pode preencher os campos manualmente.</p><button type="button" id="identify" disabled>Identificar pela foto</button><p id="photoStatus" class="muted" role="status"></p></div><img class="preview" id="coverPreview" alt="Prévia da capa" hidden>
 <label>Título<input name="title" required></label><label>Autor<input name="author" required></label>
@@ -35,6 +35,15 @@ dialog{border-radius:22px;box-shadow:0 20px 80px #32162343}
 <label>Status<select name="status"><option>Quero ler</option><option>Lendo</option><option>Lido</option></select></label>
 <div id="reading" class="pair" hidden><label>Data de conclusão<input name="date" type="date"></label><label>Avaliação<select name="rating"><option value="">Sem nota</option><option value="1">★</option><option value="2">★★</option><option value="3">★★★</option><option value="4">★★★★</option><option value="5">★★★★★</option></select></label></div>
 <div class="actions"><button class="primary">Salvar edição</button><button type="button" id="another">Adicionar outra edição</button><button type="button" id="cancel">Fechar</button></div><p id="notice" class="muted" role="status"></p></form></dialog>
+<dialog id="goodreadsDialog" aria-labelledby="goodreadsTitle">
+<h2 id="goodreadsTitle">Importar do Goodreads</h2>
+<label>Arquivo CSV<input id="goodreadsFile" type="file" accept=".csv,text/csv"></label>
+<label>Quais livros importar<select id="goodreadsFilter"><option value="read">Só os lidos</option><option value="all">Todas as estantes</option></select></label>
+<p class="muted">Registros marcados para revisão ficam de fora. Leituras concluídas atualizam o status para Lido. Capas, país e idioma já cadastrados são preservados.</p>
+<p id="goodreadsStatus" role="status"></p>
+<ul id="goodreadsPreview" style="max-height:25dvh;overflow:auto"></ul>
+<div class="actions"><button id="goodreadsSave" class="primary" disabled>Confirmar importação</button><button id="goodreadsClose">Fechar</button></div>
+</dialog>
 <dialog id="loginDialog" aria-labelledby="loginTitle">
 <form id="loginForm"><h2 id="loginTitle">Entrar no OnBookshelf</h2>
 <label>E-mail<input type="email" name="email" required autocomplete="username"></label>
@@ -446,7 +455,7 @@ function toRow(book,userId){
 function fromRow(row){
   return {id:row.id,title:row.title,author:row.author,country:row.country||'',language:row.language||'',
     cover:row.cover||'',catalogId:row.catalog_id||'',work:row.work_id||'',status:row.status,
-    date:row.finished_on||'',rating:row.rating??''};
+    date:row.finished_on||'',rating:row.rating??'',goodreadsId:row.goodreads_id||''};
 }
 function localImportCandidates(){
   try {
@@ -463,14 +472,17 @@ async function loadCloud(){
   cloudReady=false;
   document.querySelector('main').hidden=true;
   byId('importLocal').hidden=true;
+  byId('openGoodreads').hidden=true;
   byId('retryCloud').hidden=true;
   accountStatus.textContent='Carregando tua biblioteca…';
   try{
     const records=[];
+    let columns=bookColumns+',goodreads_id';
     for(let offset=0;;){
-      const {data,error}=await cloud.from('books').select(bookColumns).eq('user_id',user.id)
+      const {data,error}=await cloud.from('books').select(columns).eq('user_id',user.id)
         .order('created_at').order('id').range(offset,offset+99);
       if(version!==accountVersion)return;
+      if(error?.code==='42703'&&columns!==bookColumns){columns=bookColumns;continue;}
       if(error)throw error;
       records.push(...data);
       if(data.length<100)break;
@@ -478,6 +490,7 @@ async function loadCloud(){
     }
     books=records.map(fromRow);
     cloudReady=true;
+    byId('openGoodreads').hidden=columns===bookColumns;
     document.querySelector('main').hidden=false;
     byId('libraryFooter').textContent='Biblioteca guardada na tua conta.';
     const stored=new Set(books.map(book=>book.id));
@@ -496,6 +509,7 @@ function setAccount(user){
   ++accountVersion;
   cloudReady=false;
   if(editor.open)editor.close();
+  if(byId('goodreadsDialog').open)byId('goodreadsDialog').close();
   if(stories.open)stories.close();
   byId('account').textContent=user?'Sair':'Entrar';
   byId('accountPanel').hidden=!user;
@@ -574,6 +588,147 @@ async function setupCloud(){
     byId('libraryFooter').textContent='Modo local. A conexão com a biblioteca online está indisponível.';
   }
 }
+function parseGoodreadsCsv(input) {
+  const rows = [];
+  let row = [], value = '', quoted = false;
+  const csv = input.replace(/^\uFEFF/, '');
+  for (let i = 0; i < csv.length; i++) {
+    const char = csv[i];
+    if (char === '"') {
+      if (quoted && csv[i+1] === '"') { value += '"'; i++; }
+      else if (quoted || value === '') quoted = !quoted;
+      else value += char;
+    } else if (!quoted && (char === ',' || char === '\n' || char === '\r')) {
+      row.push(value);
+      value = '';
+      if (char !== ',') {
+        if (char === '\r' && csv[i+1] === '\n') i++;
+        if (row.some(Boolean)) rows.push(row);
+        row = [];
+      }
+    } else value += char;
+  }
+  if (quoted) throw new Error('O CSV termina no meio de um campo.');
+  row.push(value);
+  if (row.some(Boolean)) rows.push(row);
+
+  const header = rows.shift() || [];
+  const columns = ['Book Id','Title','Author','Exclusive Shelf','Date Read','My Rating'];
+  const index = Object.fromEntries(columns.map(name=>[name,header.indexOf(name)]));
+  if (Object.values(index).includes(-1)) throw new Error('Seleciona o CSV exportado pelo Goodreads.');
+  const statusByShelf = {read:'Lido','currently-reading':'Lendo','to-read':'Quero ler'};
+  const seen = new Set();
+  const books = [];
+  for (const row of rows) {
+    const get = name => (row[index[name]] || '').trim();
+    const id=get('Book Id'),title=get('Title'),author=get('Author');
+    const status=statusByShelf[get('Exclusive Shelf')];
+    if (!/^\d+$/.test(id) || !title || !author || !status || seen.has(id)) continue;
+    const rawDate=get('Date Read').replaceAll('/','-');
+    let date='';
+    if(status==='Lido'&&/^\d{4}-\d{2}-\d{2}$/.test(rawDate)){
+      const parsed=new Date(rawDate+'T00:00:00Z');
+      if(Number.isFinite(parsed.valueOf())&&parsed.toISOString().slice(0,10)===rawDate)date=rawDate;
+    }
+    const rating=Number(get('My Rating'));
+    books.push({id,title,author,status,date,rating:status==='Lido'&&Number.isInteger(rating)&&rating>=1&&rating<=5?rating:null});
+    seen.add(id);
+  }
+  return books;
+}
+const goodreadsDialog = byId('goodreadsDialog');
+let goodreadsEntries = [], goodreadsPlan = [];
+function previewGoodreads() {
+  const selected = goodreadsEntries.filter(entry=>byId('goodreadsFilter').value==='all'||entry.status==='Lido');
+  goodreadsPlan = selected.map(entry=>{
+    const linked = books.find(book=>book.goodreadsId===entry.id);
+    const matches = books.filter(book=>norm(book.title)===norm(entry.title)&&norm(book.author)===norm(entry.author));
+    const existing = linked || (matches.length===1&&!matches[0].goodreadsId ? matches[0] : null);
+    const conflict = !existing && matches.length>0;
+    return {entry,existing,action:existing?'Atualizar':conflict?'Revisar':'Adicionar'};
+  });
+  const repeated = new Map();
+  for (const item of goodreadsPlan) {
+    if (item.existing) repeated.set(item.existing.id, (repeated.get(item.existing.id)||0)+1);
+  }
+  for (const item of goodreadsPlan) {
+    if (item.existing&&!item.existing.goodreadsId&&repeated.get(item.existing.id)>1) item.action='Revisar';
+  }
+  const count=action=>goodreadsPlan.filter(item=>item.action===action).length;
+  const undated=goodreadsPlan.filter(({entry})=>entry.status==='Lido'&&!entry.date).length;
+  byId('goodreadsStatus').textContent=selected.length
+    ? count('Adicionar')+' novos · '+count('Atualizar')+' atualizações · '+count('Revisar')+' para revisar. '+undated+' lidos sem data no CSV.'
+    : 'Nenhum livro no filtro selecionado.';
+  byId('goodreadsPreview').innerHTML=goodreadsPlan.map(({entry,action})=>
+    '<li><strong>'+esc(entry.title)+'</strong> · '+esc(entry.author)+' · '+esc(action)+'</li>').join('');
+  byId('goodreadsSave').disabled=!goodreadsPlan.some(item=>item.action!=='Revisar');
+}
+byId('openGoodreads').onclick=()=>{
+  if(!cloudUser||!cloudReady)return;
+  byId('goodreadsFile').value='';
+  byId('goodreadsFilter').value='read';
+  byId('goodreadsPreview').textContent='';
+  byId('goodreadsStatus').textContent='';
+  byId('goodreadsSave').disabled=true;
+  goodreadsEntries=[];goodreadsPlan=[];
+  goodreadsDialog.showModal();
+};
+byId('goodreadsClose').onclick=()=>goodreadsDialog.close();
+byId('goodreadsFilter').onchange=previewGoodreads;
+byId('goodreadsFile').onchange=async event=>{
+  const file=event.target.files[0];
+  goodreadsEntries=[];goodreadsPlan=[];
+  byId('goodreadsSave').disabled=true;
+  byId('goodreadsPreview').textContent='';
+  if(!file)return;
+  try{
+    const parsed=parseGoodreadsCsv(await file.text());
+    if(event.target.files[0]!==file||!goodreadsDialog.open)return;
+    goodreadsEntries=parsed;
+    previewGoodreads();
+  }catch(error){
+    byId('goodreadsStatus').textContent=error.message;
+  }
+};
+byId('goodreadsSave').onclick=async()=>{
+  if(!cloudUser||!cloudReady)return;
+  const user=cloudUser, version=accountVersion;
+  const plan=goodreadsPlan.filter(item=>item.action!=='Revisar');
+  for(const id of ['goodreadsSave','goodreadsFile','goodreadsFilter','goodreadsClose'])byId(id).disabled=true;
+  byId('goodreadsStatus').textContent='Importando…';
+  try{
+    for(const {entry,existing} of plan){
+      if(version!==accountVersion)return;
+      const patch={goodreads_id:entry.id};
+      if(entry.status==='Lido')patch.status='Lido';
+      if(entry.date)patch.finished_on=entry.date;
+      if(entry.rating)patch.rating=entry.rating;
+      let result;
+      if(existing){
+        result=await cloud.from('books').update(patch).eq('user_id',user.id).eq('id',existing.id).select('id').single();
+      }else{
+        result=await cloud.from('books').upsert({...patch,user_id:user.id,id:'goodreads-'+entry.id, title:entry.title, author:entry.author,status:entry.status},{onConflict:'user_id,goodreads_id',ignoreDuplicates:true});
+      }
+      if(result.error)throw result.error;
+    }
+    if(version!==accountVersion)return;
+    goodreadsDialog.close();
+    await loadCloud();
+    if(cloudUser?.id===user.id&&cloudReady)accountStatus.textContent=plan.length+' registros processados do Goodreads.';
+  }catch{
+    if(version!==accountVersion)return;
+    await loadCloud();
+    if(cloudUser?.id===user.id&&cloudReady)previewGoodreads();
+    byId('goodreadsStatus').textContent='A importação parou. Confere se o SQL do Goodreads foi aplicado e tenta de novo. Os registros já importados não serão duplicados.';
+  }finally{
+    for(const id of ['goodreadsFile','goodreadsFilter','goodreadsClose'])byId(id).disabled=false;
+    byId('goodreadsSave').disabled=!cloudReady||!goodreadsPlan.some(item=>item.action!=='Revisar');
+  }
+};
+goodreadsDialog.addEventListener('cancel',event=>{
+  if(byId('goodreadsClose').disabled)event.preventDefault();
+});
+
 render();
 void setupCloud();
 </script></html>
