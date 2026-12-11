@@ -1,5 +1,5 @@
 const reply = (status, error) => Response.json({error}, {status});
-const model = 'gemini-2.5-flash-lite';
+const model = 'gemini-3.1-flash-lite';
 
 export default async function identify(request) {
   if (request.method !== 'POST') return reply(405, 'Método inválido.');
