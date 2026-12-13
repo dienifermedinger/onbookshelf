@@ -1,40 +1,46 @@
-# Livraria em Casa
+# OnBookshelf | Livraria em Casa
 
-Aplicação estática em HTML, CSS e JavaScript, com duas Netlify Functions. Os exemplos incluem capas e dados ilustrativos. O acervo fica no navegador do dispositivo e os registros de endereços diferentes ficam separados.
+O OnBookshelf é uma aplicação web para catalogar os livros que tu tem em casa e acompanhar tuas leituras. O projeto foi desenvolvido como MVP para o curso Vibe Coding.
 
-## Publicar no Netlify
+**App online:** [Abrir o OnBookshelf](COLE_AQUI_A_URL_PUBLICA_DO_APP)
 
-1. Extraia o ZIP.
-2. Suba o conteúdo da pasta extraída para um repositório Git.
-3. No Netlify, use **Add new project → Import an existing project**, selecione o repositório e publique. O arquivo netlify.toml informa a pasta pública e a pasta das funções. O projeto não precisa de comando de build.
+## O problema
 
-Alternativa pela linha de comando, a partir da pasta que contém netlify.toml:
+Quando os livros estão espalhados pelas prateleiras e as leituras ficam registradas em outro lugar, é difícil saber quais exemplares tu já tem e quais ainda quer ler. Cadastrar cada livro do zero também toma tempo. O OnBookshelf reúne acervo físico e histórico de leitura, com a opção de começar o cadastro pela foto da capa.
 
-```sh
-npx netlify-cli deploy --prod
+## Como usar
+
+1. Abre **Minha estante** e seleciona **Adicionar livro**. Em **Meu acervo**, também dá para começar por **Adicionar exemplar físico**.
+2. Para testar sem login, escolhe **Preencher manualmente** e informa título e autor. Na versão online com a integração ativa, entra na tua conta e escolhe **Usar foto da capa**. Seleciona uma foto nítida, inicia a identificação e revisa o título e o autor sugeridos.
+3. Em **Exemplar físico**, marca **Tenho** se o livro faz parte do teu acervo. Define o status de leitura e, se quiser, o gênero, o idioma e o país de origem do autor. O catálogo pode sugerir gênero quando encontra uma correspondência. O campo continua editável.
+4. Seleciona **Salvar edição**. O exemplar marcado como **Tenho** aparece em **Meu acervo**, independentemente do status de leitura.
+5. Em **Meu acervo**, busca por título ou autor e filtra por leitura, gênero ou país. Em **Ver em lista**, tu também pode filtrar por status e país e exportar a biblioteca em CSV.
+
+## Outros recursos
+
+- Estante visual com capas e visualização em lista.
+- Cadastro de edições em idiomas diferentes, com busca de capas e edições.
+- Registro da data de conclusão e da avaliação de livros lidos.
+- Retrospectiva anual em formato de stories, com download dos cartões em PNG.
+- Importação de CSV do Goodreads no modo com conta configurada.
+
+## Rodar localmente
+
+Clona ou baixa o repositório e abre `public/index.html` em um navegador moderno. Se preferir servir o frontend por HTTP, executa este comando a partir da raiz do projeto e abre `http://localhost:8000`.
+
+```bash
+python3 -m http.server 8000 --directory public
 ```
 
-A CLI solicita autenticação e a escolha ou criação do projeto quando necessário. Para testar localmente com as funções, use `npx netlify-cli dev`. Abrir public/index.html diretamente permite testar os fluxos locais. Use Git ou CLI para publicar com as funções.
+No modo local, o app começa com livros de exemplo e salva alterações no navegador. Os registros ficam vinculados ao navegador e ao endereço usado para acessar o app. A exportação oferece uma cópia dos registros em CSV. Buscas externas de metadados dependem de conexão e da disponibilidade dos catálogos.
 
-## Identificação por foto
+## Estrutura e integrações
 
-A busca de capas usa Open Library e funciona sem chave. A disponibilidade de títulos, idiomas e capas depende do catálogo.
+- `public/index.html` contém o frontend em HTML, CSS e JavaScript, sem etapa de build.
+- `acervo.sql` adiciona as colunas de exemplar físico e gênero a uma tabela `public.books` já existente no Supabase. É uma migração incremental.
+- O app consulta Open Library e Google Books para localizar edições e metadados. O frontend também referencia funções do Netlify para catálogo, configuração da conta e identificação da capa.
+- O modo online usa Supabase para autenticação e biblioteca sincronizada, quando configurado. A identificação de capa usa Gemini por uma função do Netlify e exige sessão autenticada. O ZIP de referência contém o frontend e a migração. Para reproduzir o modo online, são necessários os arquivos das funções do deploy e a configuração correspondente do Supabase e do Gemini.
 
-Para ativar a identificação por foto, cadastre estas variáveis nas configurações do projeto no Netlify, disponíveis para Functions:
+## Apresentação
 
-| Variável | Valor |
-|---|---|
-| OPENAI_API_KEY | Chave de API da OpenAI com acesso a gpt-4.1-mini |
-| PHOTO_ACCESS_CODE | Código privado forte escolhido por ti |
-
-Faça um novo deploy após configurar as variáveis. Digite o código no formulário antes de identificar a foto. A imagem selecionada é enviada à API somente ao clicar em **Identificar pela foto**. A API é cobrada separadamente. Guarde a chave no Netlify e compartilhe o código apenas com quem pode usar tua API. Sem as variáveis, continua possível fazer cadastro manual e buscar capas.
-
-## Roteiro de teste
-
-1. Abra uma capa e salve uma alteração de status.
-2. Use **Adicionar outra edição**, altere idioma e título se necessário e salve. Confira as duas entradas em **Ver em lista**.
-3. Busque um título em inglês e selecione uma edição nos resultados. Quando livres de ambiguidade, os resultados também incluem edições em português disponíveis no catálogo.
-4. Marque uma edição como **Lido**, confirme a data e dê 5 estrelas.
-5. Abra **Retrospectiva**, escolha o ano e baixe um story em PNG.
-6. Aplique um filtro em **Ver em lista** e exporte. O CSV inclui todo o acervo, com uma linha por edição.
-7. O OnBookshelf usa Supabase para login e biblioteca online.
+O arquivo `motion-design.html` apresenta em três cenas o fluxo de cadastro e consulta do acervo. Abre o arquivo em um navegador para ver a animação.
