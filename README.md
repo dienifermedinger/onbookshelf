@@ -2,7 +2,7 @@
 
 O OnBookshelf é uma aplicação web para catalogar os livros que tu tem em casa e acompanhar tuas leituras. O projeto foi desenvolvido como MVP para o curso Vibe Coding.
 
-**App online:** [Abrir o OnBookshelf](COLE_AQUI_A_URL_PUBLICA_DO_APP)
+**App online:** [Abrir o OnBookshelf](https://onbookshelf.netlify.app/)
 
 ## O problema
 
